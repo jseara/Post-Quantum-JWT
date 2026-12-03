@@ -45,6 +45,7 @@ except Exception as error:  # Before S3-02 is built: the tests that need it fail
 
 from tests.moved_docs import (HISTORY, MOVE_EDITED_TESTS, DocPath, changed_moved, moved, repo_file,
                                split_moved)
+from tests.tracked_results import committed, tracked_names, without_local_runs
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "transport_stack.py"
 MAKEFILE = REPO / "Makefile"
@@ -610,7 +611,7 @@ def shows_ms(text: str, value: float) -> bool:
 def committed_run() -> tuple[Path, dict] | None:
     """The newest results/claims/<YYYYMMDDTHHMMSSZ>-macos/ run recorded on macOS, or None."""
     runs = []
-    for path in sorted(CLAIMS_RESULTS.glob("*/claims.json")):
+    for path in committed(sorted(CLAIMS_RESULTS.glob("*/claims.json"))):
         if not RUN_NAME.fullmatch(path.parent.name):
             continue
         try:
@@ -2073,12 +2074,15 @@ class UnchangedTests(unittest.TestCase):
         changed += changed_moved(BASE_COMMIT, documents)
         untracked = self.require(git("ls-files", "--others", "--exclude-standard", "--",
                                      *paths)).split()
-        self.assertEqual(changed + untracked, [])
+        # Run folders that local experiments write under results/ are untracked and
+        # don't count.
+        self.assertEqual(changed + without_local_runs(untracked), [])
 
     def test_no_new_load_run(self):
         listing = self.require(git("ls-tree", "--name-only", f"{BASE_COMMIT}:results/load"))
-        on_disk = {path.name for path in (REPO / "results" / "load").iterdir() if path.is_dir()}
-        self.assertEqual(on_disk, set(listing.split()))
+        # Only tracked runs count: make load writes untracked runs here.
+        tracked = self.require(tracked_names("results/load"))
+        self.assertEqual(tracked, set(listing.split()))
 
     def test_template_keeps_its_limits(self):
         template = (REPO / "transport" / "nginx.conf.template").read_text(encoding="utf-8")

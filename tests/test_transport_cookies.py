@@ -43,6 +43,8 @@ except Exception:  # Reported by the tests that need it.
 
 from tests.moved_docs import (HISTORY, MOVE_EDITED_TESTS, DocPath, changed_moved, moved, repo_file,
                                split_moved)
+from tests.tracked_results import (committed, run_names, tracked_names,
+                                   without_local_runs)
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "transport_stack.py"
 MAKEFILE = REPO / "Makefile"
@@ -605,7 +607,7 @@ def summary_words(result: dict) -> list[str]:
 def committed_run() -> tuple[Path, dict] | None:
     """The newest results/cookies/<YYYYMMDDTHHMMSSZ>-macos/ run recorded on macOS, or None."""
     runs = []
-    for path in sorted(COOKIES_RESULTS.glob("*/cookies.json")):
+    for path in committed(sorted(COOKIES_RESULTS.glob("*/cookies.json"))):
         if not RUN_NAME.fullmatch(path.parent.name):
             continue
         try:
@@ -1881,7 +1883,7 @@ class CommittedRunTests(CookiesCase):
                                          "results/cookies/<YYYYMMDDTHHMMSSZ>-macos/")
 
     def test_exactly_one_run(self):
-        runs = sorted(visible_names(COOKIES_RESULTS))
+        runs = sorted(run_names(COOKIES_RESULTS))  # make cookies adds untracked runs
         self.assertEqual(len(runs), 1, runs)
         self.assertRegex(runs[0], RUN_NAME)
         tracked = git("ls-files", "--", "results/cookies")
@@ -2392,17 +2394,20 @@ class UnchangedTests(unittest.TestCase):
         changed += changed_moved(BASE_COMMIT, documents)
         untracked = self.require(git("ls-files", "--others", "--exclude-standard", "--",
                                      *paths)).split()
-        self.assertEqual(changed + untracked, [])
+        # Run folders that local experiments write under results/ are untracked and
+        # don't count.
+        self.assertEqual(changed + without_local_runs(untracked), [])
 
     def test_no_new_run_outside_results_cookies(self):
         for directory in ("results/load", "results/claims", "results/transport"):
             with self.subTest(directory=directory):
                 listing = self.require(git("ls-tree", "--name-only", f"{BASE_COMMIT}:{directory}"))
-                on_disk = {path.name for path in (REPO / directory).iterdir() if path.is_dir()}
+                # Only tracked runs count: local experiment runs are untracked.
+                tracked = self.require(tracked_names(directory))
                 if directory == "results/transport":  # S3-04 adds its HTTPS and HTTP/2 runs here.
-                    self.assertLessEqual(set(listing.split()), on_disk)
+                    self.assertLessEqual(set(listing.split()), tracked)
                 else:
-                    self.assertEqual(on_disk, set(listing.split()))
+                    self.assertEqual(tracked, set(listing.split()))
 
     def test_template_keeps_its_limits(self):
         template = (REPO / "transport" / "nginx.conf.template").read_text(encoding="utf-8")

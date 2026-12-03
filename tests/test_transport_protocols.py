@@ -52,6 +52,8 @@ except Exception as error:  # Before S3-04's protocols command is built.
 
 from tests.moved_docs import (HISTORY, MOVE_EDITED_TESTS, DocPath, changed_moved, moved, repo_file,
                                split_moved)
+from tests.tracked_results import (committed, run_names, tracked_names,
+                                   without_local_runs)
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "transport_stack.py"
 MAKEFILE = REPO / "Makefile"
@@ -549,8 +551,9 @@ def check_logs_hold_no_secret(test: unittest.TestCase, log_dir: Path, key_pem: s
 
 
 def committed_runs() -> list[Path]:
-    """Every results/transport/<YYYYMMDDTHHMMSSZ>-macos/ directory with a protocols.json."""
-    return [path.parent for path in sorted(TRANSPORT_RUNS.glob("*/protocols.json"))
+    """Every committed results/transport/<YYYYMMDDTHHMMSSZ>-macos/ directory with a
+    protocols.json; make protocols writes untracked ones that don't count."""
+    return [path.parent for path in committed(sorted(TRANSPORT_RUNS.glob("*/protocols.json")))
             if RUN_NAME.fullmatch(path.parent.name)]
 
 
@@ -1983,8 +1986,7 @@ class CommittedRunTests(ProtocolsCase):
                                              f"protocols.json, found {self.found}")
 
     def test_one_new_run_directory_tracked_by_git(self):
-        names = {path.name for path in TRANSPORT_RUNS.iterdir()
-                 if path.is_dir() and not path.name.startswith(".")}
+        names = run_names(TRANSPORT_RUNS)  # make sweep and make protocols add untracked runs
         self.assertEqual(names, {SPRINT_2_NAME, self.run_dir.name})
         tracked = (git("ls-files", "--", f"results/transport/{self.run_dir.name}") or "").split()
         self.assertIn(f"results/transport/{self.run_dir.name}/protocols.json", tracked)
@@ -2461,23 +2463,28 @@ class UnchangedTests(unittest.TestCase):
         changed += changed_moved(BASE_COMMIT, documents)
         untracked = self.require(git("ls-files", "--others", "--exclude-standard", "--",
                                      *paths)).split()
-        self.assertEqual(changed + untracked, [])
+        # Run folders that local experiments write under results/ are untracked and
+        # don't count.
+        self.assertEqual(changed + without_local_runs(untracked), [])
 
     def test_no_new_results_outside_one_transport_run(self):
+        # Only results git tracks count. Reproducing the project (README step 3) writes new,
+        # untracked run folders under results/, and the suite has to pass after that.
         top = set(self.require(git("ls-tree", "--name-only", BASE_COMMIT, "results/")).split())
         # The documents that moved to results/ later are files beside the run folders.
-        on_disk = {f"results/{name}" for name in visible_names(REPO / "results")
+        tracked = {f"results/{name}" for name in self.require(tracked_names("results"))
                    if not name.endswith(".md")}
-        self.assertEqual(on_disk, top)
+        self.assertEqual(tracked, top)
         for directory in ("results/load", "results/claims", "results/cookies", "results/refs"):
             with self.subTest(directory=directory):
                 listing = self.require(git("ls-tree", "--name-only",
                                            f"{BASE_COMMIT}:{directory}")).split()
-                self.assertEqual(visible_names(REPO / directory), set(listing))
+                self.assertEqual(self.require(tracked_names(directory)), set(listing))
         listing = set(self.require(git("ls-tree", "--name-only",
                                        f"{BASE_COMMIT}:results/transport")).split())
-        added = visible_names(TRANSPORT_RUNS) - listing
-        self.assertLessEqual(listing, visible_names(TRANSPORT_RUNS))
+        runs = self.require(tracked_names("results/transport"))
+        added = runs - listing
+        self.assertLessEqual(listing, runs)
         self.assertEqual(len(added), 1, added)
         self.assertRegex(added.pop(), RUN_NAME)
 

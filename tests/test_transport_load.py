@@ -53,6 +53,7 @@ except ImportError as error:  # Before S3-01 is built: the tests that need it fa
 
 
 from tests.moved_docs import HISTORY, MOVE_EDITED_TESTS, DocPath, moved, repo_file
+from tests.tracked_results import committed
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "scripts" / "transport_stack.py"
 TRANSPORT_DOC = moved("TRANSPORT.md")
@@ -2300,7 +2301,7 @@ class TransportDocTests(unittest.TestCase):
 def committed_run() -> tuple[Path, dict] | None:
     """The latest results/load/<YYYYMMDDTHHMMSSZ>-macos/ run recorded on macOS, or None."""
     runs = []
-    for path in sorted(LOAD_RESULTS.glob("*/load.json")):
+    for path in committed(sorted(LOAD_RESULTS.glob("*/load.json"))):
         if not RUN_NAME.fullmatch(path.parent.name):
             continue
         try:
